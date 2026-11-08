@@ -50,6 +50,7 @@ from .artwork import safe_cover_url
 from .audio_meter import AudioMeter
 from .diagnostics import log_path, record
 from .overlay_link import OverlayLink, adjusted_document, managed_environment, snapshot
+from .pipeline_strip import PipelineStrip, stages_from_result
 from .pronunciation import apply_guide
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -104,8 +105,8 @@ class Dashboard(QWidget):
         self.setWindowIcon(QIcon.fromTheme("audio-headphones"))
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.resize(820, 450)
-        self.setMinimumSize(740, 420)
+        self.resize(820, 500)
+        self.setMinimumSize(740, 470)
         self.settings = QSettings("SingLayer", "Panel")
         self.closing = False
         self.lyric_source = self.settings.value("lyric_source", "auto")
@@ -336,6 +337,8 @@ class Dashboard(QWidget):
         head.insertWidget(head.count() - 2, self.lines_button)
         self.activity = label("Lista para conectar", "muted")
         right.addWidget(self.activity)
+        self.pipeline = PipelineStrip()
+        right.addWidget(self.pipeline)
         self.progress = QProgressBar()
         self.progress.setObjectName("analysisProgress")
         self.progress.setAccessibleName("Preparación de las letras")
@@ -1307,6 +1310,8 @@ class Dashboard(QWidget):
         self.cancel_job()
         self.stop_live(reset=True)
         self.events.clear()
+        self.pipeline.reset()
+        self.pipeline.set_stage("catalog", "running", "buscando")
         cache_key = (self.track["title"], self.track.get("artist", ""), self.track.get("duration"))
         if not recognize and override is None and cache_key in self.result_cache:
             self.job_event({"finished": True, "result": self.result_cache[cache_key]})
@@ -1393,6 +1398,12 @@ class Dashboard(QWidget):
             self.document, self.plain = result.get("document"), result.get("plain", "")
             self.catalog_resolved = True
             self.catalog_candidates = result.get("candidates", [])
+            catalogs = [candidate for candidate in [self.document, *self.catalog_candidates] if candidate]
+            sources = sorted({str(candidate.get("source", "")) for candidate in catalogs} - {""})
+            if catalogs:
+                self.pipeline.set_stage("catalog", "done", f"{len(catalogs)} · " + ", ".join(sources))
+            else:
+                self.pipeline.set_stage("catalog", "skipped", "sin letra sincronizada" if not self.plain else "solo texto")
             self.restore_alignment()
             if self.document:
                 from kotonoha.lyrics.protocol import AdapterProtocolDecoder
@@ -1438,6 +1449,7 @@ class Dashboard(QWidget):
         self.events[event["stage"]] = event
         if event["state"] == "running":
             self.activity.setText(event["detail"])
+            self.pipeline.set_stage("catalog", "running", event["stage"])
 
     def search_failure(self):
         failures = [event for event in self.events.values() if event["state"] in {"error", "missing"}]
@@ -1538,6 +1550,14 @@ class Dashboard(QWidget):
         self.full_document = self.full_original_document = None
         self.automatic_clock = None
         self.ensure_transcriber(preference)
+        if engine.get("backend") == "whisper.cpp":
+            reason = "GPU Vulkan validada"
+        elif preference == "crisper":
+            reason = "fijado en ⋯ · lento en CPU"
+        else:
+            reason = "Whisper no instalado · CPU"
+        self.pipeline.set_engine(engine.get("label", engine.get("backend", "")), reason)
+        self.pipeline.set_stage("hear", "running", "preparando")
         self.settings.setValue("full-track-url", url)
         process = QProcess(self)
         self.full_job = process
@@ -1558,6 +1578,7 @@ class Dashboard(QWidget):
                     event = json.loads(line)
                     if "full_progress" in event:
                         self.activity.setText(event["full_progress"])
+                        self.pipeline.set_stage("hear", "running", event["full_progress"].split("·")[-1].strip())
                         self.progress.setRange(0, 100)
                         self.progress.setTextVisible(True)
                         self.progress.setFormat("Letras disponibles · %p%" if self.full_document else "Pista completa · %p%")
@@ -1573,6 +1594,8 @@ class Dashboard(QWidget):
                         self.progress.setFormat("Letras disponibles · %v/%m fragmentos")
                         self.reading_changed()
                         self.activity.setText("Primeras letras disponibles · preparando el resto")
+                        self.pipeline.set_stage("hear", "running", f"{event['completed']}/{event['total']} fragmentos")
+                        self.pipeline.set_stage("clock", "running", "con lo oído hasta ahora")
                     elif "full_result" in event:
                         result = event["full_result"]
                         self.full_document = result["document"]
@@ -1584,6 +1607,8 @@ class Dashboard(QWidget):
                         document = self.full_document or {}
                         clock = document.get("clock")
                         verification = document.get("verification")
+                        self.pipeline.set_stages(stages_from_result(document, self.full_original_document,
+                                                                    self.lyric_policy()["route"]))
                         if verification == "verified":
                             structure = " · tramos repetidos o cortados" if (document.get("segments") or 1) > 1 else ""
                             self.activity.setText(
@@ -1607,6 +1632,7 @@ class Dashboard(QWidget):
                             self.activity.setText("Pista completa analizada · tiempos estimados" if self.full_document else "Pista completa analizada · sin palabras fiables")
                     elif "fatal" in event:
                         self.activity.setText(event["fatal"])
+                        self.pipeline.set_stage("hear", "error", str(event["fatal"])[:60])
                 except (ValueError, KeyError, TypeError):
                     self.activity.setText("Resultado de análisis inválido")
         def finished(*_):

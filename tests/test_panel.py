@@ -654,3 +654,18 @@ def test_stored_cpu_engine_yields_to_validated_gpu_engine(app, monkeypatch, tmp_
         assert "solo esta sesión" in window.engine_picker.itemText(window.engine_picker.findData("crisper"))
     finally:
         window.close()
+
+
+def test_pipeline_strip_follows_search_and_full_track_events(panel, monkeypatch):
+    panel.track = TRACK
+    panel.wanted = True
+    monkeypatch.setattr(panel, "start_live", lambda: None)
+    panel.job_event({"stage": "lrclib", "state": "running", "detail": "Buscando letras"})
+    assert panel.pipeline.stages["catalog"] == {"state": "running", "detail": "lrclib"}
+    panel.job_event({"finished": True, "result": {"document": None, "candidates": [], "plain": ""}})
+    assert panel.pipeline.stages["catalog"]["state"] == "skipped"
+    panel.job_event({"finished": True, "result": {
+        "document": {"source": "lrclib", "lines": [{"text": "a", "start": 1, "end": 2, "index": 0, "id": "l0", "translation": "", "words": []}],
+                     "timing": "Line", "title": "Original demo", "artist": "Singer", "sourceName": "lrclib"},
+        "candidates": [{"source": "netease", "lines": [{"text": "a", "start": 1}]}]}})
+    assert panel.pipeline.stages["catalog"] == {"state": "done", "detail": "2 · lrclib, netease"}

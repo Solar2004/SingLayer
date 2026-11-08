@@ -1,9 +1,46 @@
 # SingLayer — handoff completo
 
-Actualizado: 2026-11-08 (letra verificada con el audio). Este archivo es el punto de entrada canónico y debe leerse
-antes de docs/REQUESTS.md o documentación histórica. No se necesita la conversación.
+Actualizado: 2026-11-08 (el catálogo es la letra; el audio solo da el reloj). Este archivo es el punto de entrada
+canónico y debe leerse antes de docs/REQUESTS.md o documentación histórica. No se necesita la conversación.
 
-## Letra verificada con el audio — última entrega (2026-11-08)
+## El catálogo es la letra — última entrega (2026-11-08, tarde)
+
+251 pruebas pasan. Cuatro commits (9a1ae7c, 0379d56, 5761489, 110bb31) tras el diagnóstico de la tarde: el panel del
+usuario tenía `transcription_engine=crisper` guardado, CrisperWhisper en CPU tardaba 30–80 s por ventana de 24 s
+(6–9 min por canción), devolvía ventanas inválidas en pistas aceleradas y, al oír poco, la cobertura no llegaba a 0,6 y
+la etapa final descartaba el catálogo y mostraba la transcripción. Regla nueva: con catálogo, la cobertura decide cómo
+se coloca la letra, nunca qué letra se muestra.
+
+- `track_alignment.compile_track` devuelve escalones (`verification`): **verified** (cobertura ≥ 0,6: tramos, y solo
+  aquí las palabras no explicadas quedan transcritas), **estimated** (reloj por palabras con ≥ 3 anclas pero menos
+  cobertura: todas las líneas sobre ese reloj), **shaped** (sin palabras ancladas: reloj por la forma de la voz),
+  **approximate** (solo la relación de duraciones catálogo/audio) y **unadjusted** (tiempos del catálogo tal cual).
+  Devuelve None solo sin catálogo con tiempos o con evidencia positiva de otra canción: ≥ 40 palabras oídas y ninguna
+  línea de ningún catálogo (`DOUBT_WORDS`). Los resultados parciales colocan el catálogo solo con reloj.
+- Nuevo `shape_clock.py`: inicios de frase oídos (palabras ignoradas) frente a inicios de línea del catálogo, barriendo
+  velocidad en ±15 % de la relación de duraciones y desfase ±25 s; se acepta con acuerdo ≥ 0,45 y margen ≥ 0,10 sobre
+  otra velocidad. Medido: con frases de Whisper (fine, cradles) queda a 0,003 del reloj por palabras; con Crisper en
+  CPU no pasa la puerta y se cae a duración. **Silero VAD (whisper-vad-speech-segments) detecta 0 segmentos en canto
+  con música** aunque funciona con habla (jfk.wav): descartado como señal.
+- Sobre siete pistas reales en caché: fine 1,21× verificado (Whisper 0,997 / Crisper 0,78), Fever 1,12× verificado,
+  Monster slowed 0,80× verificado, Cradles 1,13× verificado, brooklynbloodpop slowed y «I just wanna be loved» slowed
+  → aproximado por duración (0,80× y 0,96×). Todo en < 0,5 s por pista.
+- `lyrics_policy`: comentario y pruebas de que sped up, slowed, reverb, nightcore, 8D, bass boosted nunca disparan la
+  ruta «transcript»; solo remix/mashup/bootleg/medley/loop/cut/snippet/excerpt/best part.
+- Latencia: `workflow.metadata_lookup` responde con la primera variante que acierta y da 3 s (`CATALOG_GRACE`) a las
+  demás; `Dashboard.ensure_transcriber` es el único punto de arranque del servicio y `warm_transcriber` lo lanza al abrir
+  el panel; un `crisper` guardado pasa a `auto` al arrancar si Whisper Vulkan está validado (`whisper_validated`), la
+  opción sigue en el menú etiquetada «solo esta sesión».
+- Nuevo `pipeline_strip.py`: franja de cinco nodos (oír, catálogo, reloj, tramos, veredicto) bajo la actividad; el nodo
+  en curso late solo mientras hay etapa en curso; arriba el motor y el motivo. `stages_from_result` traduce el documento
+  final a estados; nunca letras. El panel pasa a 820×500 (mínimo 740×470).
+- El panel muestra por escalón: «Letra verificada con el audio…», «Letra del catálogo · reloj estimado…», «… reloj por
+  la forma de la voz…», «… reloj aproximado por duración…», «… tiempos sin ajustar…».
+
+Pendiente: probar en el panel con la extensión (durante la entrega el servicio del usuario estaba ocupado); frente 4
+(pronunciación zh/ru); el misterio de 113 vs 340 palabras de una ejecución anterior.
+
+## Letra verificada con el audio — entrega anterior (2026-11-08)
 
 236 pruebas pasan. Diagnóstico con audio real del usuario (dos pistas SoundCloud aceleradas): CrisperWhisper small en CPU
 no decodifica canto acelerado (0 palabras en 5 de 7 ventanas y 1 en las otras dos; Whisper large-v3-turbo Vulkan

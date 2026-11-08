@@ -586,3 +586,71 @@ def test_recognizer_preparation_accepts_isolated_runtime(panel, monkeypatch, tmp
         interpreter.touch()
     panel.check_engines()
     assert ("ShazamIO" in panel.missing_engines) is not isolated
+
+
+def test_transcriber_starts_once_per_engine_and_warms_up_at_bootstrap(panel, monkeypatch):
+    from PyQt6.QtCore import QProcess
+
+    from singlayer import dashboard, transcriber_runtime
+
+    class Service:
+        running = False
+        starts = []
+
+        def state(self):
+            return QProcess.ProcessState.Running if self.running else QProcess.ProcessState.NotRunning
+
+        def start(self, *args):
+            self.running = True
+            self.starts.append(args)
+
+        def setProcessEnvironment(self, environment):
+            pass
+
+    service = Service()
+    monkeypatch.setattr(panel, "crisper", service)
+    monkeypatch.setattr(transcriber_runtime, "selected_engine", lambda preference: {"backend": "whisper.cpp", "ready": True})
+    assert panel.ensure_transcriber("auto")["backend"] == "whisper.cpp"
+    assert panel.ensure_transcriber("auto") is not None
+    assert len(service.starts) == 1 and panel.active_engine_preference == "auto"
+
+    def stop(process, timeout=0):
+        process.running = False
+    monkeypatch.setattr(dashboard, "terminate", stop)
+    panel.ensure_transcriber("crisper")
+    assert len(service.starts) == 2 and panel.active_engine_preference == "crisper"
+    # The warm-up at bootstrap loads the engine before any track arrives.
+    warmed = []
+    monkeypatch.setattr(panel, "ensure_transcriber", lambda preference: warmed.append(preference))
+    panel.missing_engines = ["yt_dlp"]
+    panel.warm_transcriber()
+    panel.missing_engines = []
+    panel.lyric_source = "catalog"
+    panel.warm_transcriber()
+    assert warmed == []
+    panel.lyric_source = "auto"
+    panel.warm_transcriber()
+    assert warmed == ["auto"]
+
+
+def test_stored_cpu_engine_yields_to_validated_gpu_engine(app, monkeypatch, tmp_path):
+    from PyQt6.QtCore import QSettings
+
+    from singlayer import dashboard
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(Dashboard, "bootstrap", lambda self: None)
+    monkeypatch.setattr(dashboard, "whisper_validated", lambda: True)
+    stored = QSettings("SingLayer", "Panel")
+    stored.setValue("transcription_engine", "crisper")
+    stored.sync()
+    window = Dashboard()
+    try:
+        window.timer.stop()
+        window.audio_timer.stop()
+        assert window.engine_preference == "auto"
+        assert window.settings.value("transcription_engine") == "auto"
+        assert "Whisper GPU" in window.startup_notice
+        assert "solo esta sesión" in window.engine_picker.itemText(window.engine_picker.findData("crisper"))
+    finally:
+        window.close()

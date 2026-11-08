@@ -7,6 +7,7 @@ from difflib import SequenceMatcher
 
 NATIVE = ("lrclib", "netease", "kugou")
 EXTRA = ("Musixmatch", "Megalobiz")
+CATALOG_GRACE = 3
 EDIT = re.compile(r"\b(?:slowed(?:[ _-]*down)?|spe(?:d|ed)[ _-]*up|nightcore|daycore|reverb(?:ed)?|pitched|muffled|bass[ _-]*boost(?:ed)?|8d(?:[ _-]*audio)?|tiktok[ _-]*(?:version|edit)|remix|mashup|looped|snippet|edit(?:[ _-]*audio)?|\d+(?:\.\d+)?x)\b", re.I)
 EDIT_WORDS = {"slowed", "down", "sped", "speed", "up", "nightcore", "daycore", "reverb", "reverbed",
               "pitched", "remix", "mashup", "looped", "snippet", "edit", "audio", "extra", "and", "muffled",
@@ -263,11 +264,26 @@ async def resolve(track, invoke, emit, *, recognize=False, audio_allowed=False):
                 "detail": f"Buscando {len(candidates)} variantes · {candidates[0]['title']}",
             }
         )
-        results = await asyncio.gather(*(lookup(candidate) for candidate in candidates))
+        # The first hit answers; the other readings get CATALOG_GRACE more
+        # seconds to add their catalogs, so one slow provider never holds the
+        # lyric back for its full timeout.
+        tasks = [asyncio.create_task(lookup(candidate)) for candidate in candidates]
         found = []
-        for result in results:
-            if result and result["document"] not in found:
-                found.append(result["document"])
+        pending = set(tasks)
+        deadline = None
+        while pending:
+            budget = None if deadline is None else max(0, deadline - asyncio.get_running_loop().time())
+            done, pending = await asyncio.wait(pending, timeout=budget, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                result = task.result() if not task.cancelled() and task.exception() is None else None
+                if result and result["document"] not in found:
+                    found.append(result["document"])
+            if found and deadline is None:
+                deadline = asyncio.get_running_loop().time() + CATALOG_GRACE
+            if deadline is not None and not done:
+                break
+        for task in pending:
+            task.cancel()
         if found:
             return {"document": found[0], "candidates": found,
                     "evidence": {"confirmed": False, "strategy": "metadata"}}

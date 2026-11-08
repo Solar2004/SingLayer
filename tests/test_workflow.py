@@ -322,3 +322,28 @@ async def test_missing_artist_waits_for_audio_even_when_metadata_catalog_hits():
     assert result["recognized"] == recognized
     assert result["evidence"]["matches"] == 2
     assert result["document"]["title"] == "Real song"
+
+
+@pytest.mark.asyncio
+async def test_first_catalog_hit_answers_without_waiting_for_a_slow_reading(monkeypatch):
+    from singlayer import workflow
+
+    monkeypatch.setattr(workflow, "CATALOG_GRACE", .05)
+    slow_started = asyncio.Event()
+
+    async def invoke(action, data, timeout):
+        if data["title"] == "fine":
+            slow_started.set()
+            await asyncio.sleep(10)   # a provider that only answers at its timeout
+            return {"document": {"source": "late", "lines": [{"text": "x"}]}}
+        if data["provider"] == "lrclib" and data["title"] == "Lemon Demon":
+            return {"document": {"source": "fast", "lines": [{"text": "x"}]}}
+        return {}
+
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    result = await resolve({"title": "fine - Lemon Demon // sped up", "artist": "Uploader",
+                            "source": "SoundCloud"}, invoke, lambda e: None)
+    assert loop.time() - started < 2
+    assert slow_started.is_set()
+    assert [doc["source"] for doc in result["candidates"]] == ["fast"]

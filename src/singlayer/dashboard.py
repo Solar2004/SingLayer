@@ -71,6 +71,15 @@ def label(text="", name=""):
     return widget
 
 
+def whisper_validated():
+    from .transcriber_runtime import selected_engine
+
+    try:
+        return selected_engine("auto").get("backend") == "whisper.cpp"
+    except (ValueError, KeyError, OSError):
+        return False
+
+
 def terminate(process, timeout=2800):
     if process.state() != QProcess.ProcessState.NotRunning:
         process.terminate()
@@ -101,6 +110,13 @@ class Dashboard(QWidget):
         self.closing = False
         self.lyric_source = self.settings.value("lyric_source", "auto")
         self.engine_preference = self.settings.value("transcription_engine", os.environ.get("SINGLAYER_ENGINE", "auto"))
+        self.startup_notice = ""
+        if self.engine_preference == "crisper" and whisper_validated():
+            # A CPU engine kept from an earlier session would silently cost
+            # minutes per song while the validated GPU engine sits unused.
+            self.engine_preference = "auto"
+            self.settings.setValue("transcription_engine", "auto")
+            self.startup_notice = "Whisper GPU validado · motor automático (CrisperWhisper fijo solo dura la sesión)"
         self.active_engine_preference = None
         self.track = self.document = self.job = self.cover_reply = self.blur = None
         self.live_job = None
@@ -380,8 +396,9 @@ class Dashboard(QWidget):
         self.lyric_source_picker.currentIndexChanged.connect(self.change_lyric_source)
         self.lyric_source_picker.hide()
         self.engine_picker = QComboBox(self)
+        crisper_label = "CrisperWhisper · CPU" + (" · lento, solo esta sesión" if whisper_validated() else "")
         for title, value in (("Motor automático", "auto"), ("Whisper multilingüe · GPU Vulkan", "whisper"),
-                             ("CrisperWhisper · CPU", "crisper")):
+                             (crisper_label, "crisper")):
             self.engine_picker.addItem(title, value)
         self.engine_picker.setCurrentIndex(max(0, self.engine_picker.findData(self.engine_preference)))
         self.engine_picker.currentIndexChanged.connect(self.change_engine)
@@ -597,6 +614,37 @@ class Dashboard(QWidget):
         self.start()
         if self.missing_engines:
             self.install_engines()
+        else:
+            self.warm_transcriber()
+        if self.startup_notice:
+            self.activity.setText(self.startup_notice)
+
+    def warm_transcriber(self):
+        """Load the model while the user is still choosing a song: the first
+        track then waits seconds for the engine, not for a cold start."""
+        if self.missing_engines or self.lyric_source == "catalog":
+            return
+        self.ensure_transcriber(self.lyric_policy()["engine"])
+
+    def ensure_transcriber(self, preference):
+        """One owned transcription service for the requested engine; restarted only when it changes."""
+        from .transcriber_runtime import selected_engine
+
+        try:
+            engine = selected_engine(preference)
+        except (ValueError, KeyError, OSError):
+            return None
+        if engine.get("ready") is False:
+            return None
+        if self.crisper.state() != QProcess.ProcessState.NotRunning and self.active_engine_preference != preference:
+            terminate(self.crisper)
+        if self.crisper.state() == QProcess.ProcessState.NotRunning:
+            self.active_engine_preference = preference
+            environment = QProcessEnvironment.systemEnvironment()
+            environment.insert("SINGLAYER_ENGINE", preference)
+            self.crisper.setProcessEnvironment(environment)
+            self.crisper.start("bash", [str(ROOT / "scripts/run-transcriber.sh")])
+        return engine
 
     def audio_environment(self):
         env = QProcessEnvironment.systemEnvironment()
@@ -1143,14 +1191,7 @@ class Dashboard(QWidget):
             self.activity.setText("CrisperWhisper no instalado · ejecuta scripts/setup-crisper.sh")
             self.live_enabled = False
             return
-        if self.crisper.state() != QProcess.ProcessState.NotRunning and self.active_engine_preference != preference:
-            terminate(self.crisper)
-        if self.crisper.state() == QProcess.ProcessState.NotRunning:
-            self.active_engine_preference = preference
-            environment = QProcessEnvironment.systemEnvironment()
-            environment.insert("SINGLAYER_ENGINE", preference)
-            self.crisper.setProcessEnvironment(environment)
-            self.crisper.start("bash", [str(ROOT / "scripts/run-transcriber.sh")])
+        self.ensure_transcriber(preference)
         process = QProcess(self)
         self.live_job = process
         epoch = self.live_epoch
@@ -1496,14 +1537,7 @@ class Dashboard(QWidget):
         self.full_completed = False
         self.full_document = self.full_original_document = None
         self.automatic_clock = None
-        if self.crisper.state() != QProcess.ProcessState.NotRunning and self.active_engine_preference != preference:
-            terminate(self.crisper)
-        if self.crisper.state() == QProcess.ProcessState.NotRunning:
-            self.active_engine_preference = preference
-            environment = QProcessEnvironment.systemEnvironment()
-            environment.insert("SINGLAYER_ENGINE", preference)
-            self.crisper.setProcessEnvironment(environment)
-            self.crisper.start("bash", [str(ROOT / "scripts/run-transcriber.sh")])
+        self.ensure_transcriber(preference)
         self.settings.setValue("full-track-url", url)
         process = QProcess(self)
         self.full_job = process

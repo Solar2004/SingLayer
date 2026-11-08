@@ -10,6 +10,9 @@ import aiohttp
 
 from .crisper_service import PORT, SERVICE
 
+# Largest DTW overlap between consecutive segments still read as an estimate.
+MAX_OVERLAP = 1.5
+
 
 def transcript_document(payload, window_start, duration):
     if not all(math.isfinite(v) and v >= 0 for v in (window_start, duration)) or not 0 < duration <= 30:
@@ -92,10 +95,20 @@ def whisper_document(payload, window_start, duration):
             continue
         if float(segment.get("avg_logprob", 0)) < -1:
             continue
-        if (not all(math.isfinite(v) for v in (start, end))
-                or not previous <= start < end
+        if (not all(math.isfinite(v) for v in (start, end)) or start >= end
                 or len(text) > 2000 or any(ord(c) < 32 for c in text)):
             raise ValueError("Whisper.cpp devolvió tiempos o texto inválidos")
+        # A DTW envelope often ends a little after the next segment's nominal
+        # start. That small overlap is an estimate, not a broken response: the
+        # later segment starts where the earlier one ended, and a segment left
+        # with no span of its own is dropped. A gross inversion is still a
+        # broken response, reported as before.
+        if start < previous:
+            if previous - start > MAX_OVERLAP:
+                raise ValueError("Whisper.cpp devolvió tiempos o texto inválidos")
+            if previous >= end:
+                continue
+            start = previous
         previous = end
         # Segments decoded over the 30 s padding are not in this fragment;
         # a segment that only overruns the end is clipped to the audio.

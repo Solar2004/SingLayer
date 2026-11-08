@@ -60,6 +60,10 @@ def create_app(config):
         nonlocal native, drain
         native = await asyncio.create_subprocess_exec(
             config["binary"], "-m", config["model_path"], "--host", "127.0.0.1",
+            # Flash attention halves the latency on the RX 590 (4.5 s vs 8-10 s
+            # per 24 s window) but whisper.cpp silently disables DTW with it
+            # (whisper.cpp:3818). The DTW envelope is what keeps leading music
+            # out of each line's time, so timing precision wins over speed here.
             "--port", str(native_port), "--language", "auto", "--no-flash-attn",
             "--dtw", "large.v3.turbo", "-t", "4",
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,

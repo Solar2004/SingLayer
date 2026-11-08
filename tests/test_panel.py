@@ -669,3 +669,35 @@ def test_pipeline_strip_follows_search_and_full_track_events(panel, monkeypatch)
                      "timing": "Line", "title": "Original demo", "artist": "Singer", "sourceName": "lrclib"},
         "candidates": [{"source": "netease", "lines": [{"text": "a", "start": 1}]}]}})
     assert panel.pipeline.stages["catalog"] == {"state": "done", "detail": "2 · lrclib, netease"}
+
+
+def test_catalog_found_after_full_track_started_still_becomes_the_lyric(panel, monkeypatch):
+    # The whole-track job starts with playback; a catalog found seconds later
+    # must still be placed over the heard phrases instead of showing the ASR.
+    panel.lyric_source = "auto"
+    panel.track = {**TRACK, "position": 20}
+    panel.wanted = True
+    monkeypatch.setattr(panel, "start_live", lambda: None)
+    heard = {"source": "whisper-vulkan", "timing": "Line", "lines": [
+        {"text": "first original phrase", "start": 1, "end": 4, "index": 0, "id": "h0", "translation": "", "words": []},
+        {"text": "current original phrase", "start": 35, "end": 39, "index": 1, "id": "h1", "translation": "", "words": []},
+        {"text": "future original phrase", "start": 60, "end": 63, "index": 2, "id": "h2", "translation": "", "words": []}]}
+    bare = {**heard, "source": "full-audio"}
+    panel.full_original_document = heard
+    panel.full_document = bare
+    panel.full_completed = True
+    assert panel.display_document()["source"] == "full-audio"
+    catalog = document(parse_lrc("[00:01]First original phrase\n[00:35]Current original phrase\n[01:00]Future original phrase"),
+                       "lrclib", "Demo", "Singer")
+    panel.job_event({"finished": True, "result": {"document": catalog, "candidates": [catalog]}})
+    shown = panel.display_document()
+    assert shown["verification"] is not None
+    assert [line["text"] for line in shown["lines"]] == [line["text"] for line in catalog["lines"]]
+    assert panel.pipeline.stages["catalog"]["state"] == "done"
+    assert panel.pipeline.stages["verdict"]["state"] in {"done", "warning"}
+    assert "catálogo" in panel.activity.text().casefold() or "verificada" in panel.activity.text().casefold()
+    # A worker result that already placed the catalog is left alone.
+    placed = {**shown}
+    panel.full_document = placed
+    assert not panel.refresh_full_document(placed)
+    assert panel.full_document is placed

@@ -1433,6 +1433,12 @@ class Dashboard(QWidget):
             self.progress.setRange(0, 100)
             self.progress.setValue(100 if self.document or self.plain else 0)
             self.live_document = self.live_cache.get(self.live_cache_key())
+            if self.refresh_full_document():
+                # The whole-track job began before this catalog arrived.
+                if self.full_completed:
+                    self.announce_full_result()
+                else:
+                    self.live_document = self.full_document
             self.publish()
             self.reading_changed()
             self.live_enabled = self.lyric_source != "catalog"
@@ -1525,6 +1531,56 @@ class Dashboard(QWidget):
             process.terminate()
             QTimer.singleShot(3800, lambda: process.kill() if process in self.retiring_jobs else None)
 
+    def refresh_full_document(self, compiled=None):
+        """Place the catalog over the heard phrases when the worker could not.
+
+        The whole-track job starts as soon as playback does, so a catalog found
+        a few seconds later never reached it: its result is the bare
+        transcript. The catalog is the lyric, so it is compiled here with the
+        same rules; the audio still decides only where each line goes.
+        """
+        raw = self.full_original_document
+        compiled = compiled if compiled is not None else self.full_document
+        if not raw or not self.document or self.lyric_policy()["route"] != "alignment":
+            return False
+        if compiled and compiled.get("verification") is not None:
+            return False
+        from .full_track import compile_document
+
+        catalogs = [candidate for candidate in [self.document, *self.catalog_candidates]
+                    if candidate and candidate.get("lines")]
+        self.full_document = compile_document(raw, self.document, "alignment", complete=self.full_completed,
+                                              catalogs=catalogs, duration=(self.track or {}).get("duration"))
+        return True
+
+    def announce_full_result(self):
+        document = self.full_document or {}
+        clock = document.get("clock")
+        verification = document.get("verification")
+        self.pipeline.set_stages(stages_from_result(document, self.full_original_document,
+                                                    self.lyric_policy()["route"]))
+        if verification == "verified":
+            structure = " · tramos repetidos o cortados" if (document.get("segments") or 1) > 1 else ""
+            self.activity.setText(
+                f"Letra verificada con el audio · {clock['speed']:.2f} × · {clock['anchors']} referencias"
+                f" · cubre {document.get('coverage', 0):.0%} de la voz{structure}")
+        elif verification == "estimated":
+            self.activity.setText(
+                f"Letra del catálogo · reloj estimado {clock['speed']:.2f} × · {clock['anchors']} referencias"
+                f" · el audio solo confirma {document.get('coverage', 0):.0%} de la voz")
+        elif verification == "shaped":
+            self.activity.setText(
+                f"Letra del catálogo · reloj por la forma de la voz {clock['speed']:.2f} ×"
+                " · sin palabras reconocidas")
+        elif verification == "approximate":
+            self.activity.setText(
+                f"Letra del catálogo · reloj aproximado por duración {clock['speed']:.2f} ×"
+                " · el motor oyó muy poco de la voz")
+        elif verification == "unadjusted":
+            self.activity.setText("Letra del catálogo · tiempos sin ajustar · el motor oyó muy poco de la voz")
+        else:
+            self.activity.setText("Pista completa analizada · tiempos estimados" if self.full_document else "Pista completa analizada · sin palabras fiables")
+
     def analyze_full_track(self, url):
         from .full_track import valid_url
         from .transcriber_runtime import selected_engine
@@ -1588,7 +1644,8 @@ class Dashboard(QWidget):
                         self.full_document = result["document"]
                         self.full_original_document = result["raw_document"]
                         self.observed_document = result["raw_document"]
-                        self.live_document = result["document"]
+                        self.refresh_full_document(result["document"])
+                        self.live_document = self.full_document
                         self.progress.setRange(0, event["total"])
                         self.progress.setValue(event["completed"])
                         self.progress.setFormat("Letras disponibles · %v/%m fragmentos")
@@ -1601,35 +1658,11 @@ class Dashboard(QWidget):
                         self.full_document = result["document"]
                         self.full_original_document = result.get("raw_document", result["document"])
                         self.full_completed = True
+                        self.refresh_full_document(result["document"])
                         self.progress.setValue(100)
                         self.progress.setFormat("Pista completa lista")
                         self.reading_changed()
-                        document = self.full_document or {}
-                        clock = document.get("clock")
-                        verification = document.get("verification")
-                        self.pipeline.set_stages(stages_from_result(document, self.full_original_document,
-                                                                    self.lyric_policy()["route"]))
-                        if verification == "verified":
-                            structure = " · tramos repetidos o cortados" if (document.get("segments") or 1) > 1 else ""
-                            self.activity.setText(
-                                f"Letra verificada con el audio · {clock['speed']:.2f} × · {clock['anchors']} referencias"
-                                f" · cubre {document.get('coverage', 0):.0%} de la voz{structure}")
-                        elif verification == "estimated":
-                            self.activity.setText(
-                                f"Letra del catálogo · reloj estimado {clock['speed']:.2f} × · {clock['anchors']} referencias"
-                                f" · el audio solo confirma {document.get('coverage', 0):.0%} de la voz")
-                        elif verification == "shaped":
-                            self.activity.setText(
-                                f"Letra del catálogo · reloj por la forma de la voz {clock['speed']:.2f} ×"
-                                " · sin palabras reconocidas")
-                        elif verification == "approximate":
-                            self.activity.setText(
-                                f"Letra del catálogo · reloj aproximado por duración {clock['speed']:.2f} ×"
-                                " · el motor oyó muy poco de la voz")
-                        elif verification == "unadjusted":
-                            self.activity.setText("Letra del catálogo · tiempos sin ajustar · el motor oyó muy poco de la voz")
-                        else:
-                            self.activity.setText("Pista completa analizada · tiempos estimados" if self.full_document else "Pista completa analizada · sin palabras fiables")
+                        self.announce_full_result()
                     elif "fatal" in event:
                         self.activity.setText(event["fatal"])
                         self.pipeline.set_stage("hear", "error", str(event["fatal"])[:60])

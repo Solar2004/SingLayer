@@ -99,8 +99,14 @@ def test_deaf_engine_keeps_the_catalog_with_its_own_times():
     cat = catalog()
     raw = {"lines": [{"text": "amber river", "start": 9, "end": 10, "words": []}]}
     doc = compile_track(raw, [cat], duration=130 / 1.2)
-    assert doc["verification"] == "unadjusted" and doc["clock"] is None
+    # One heard phrase cannot shape a clock; the recording length ratio still can.
+    assert doc["verification"] == "approximate" and doc["clock"]["speed"] == pytest.approx(1.2, abs=.001)
     assert [line["text"] for line in doc["lines"]] == [line["text"] for line in cat["lines"]]
+    assert doc["lines"][3]["start"] == pytest.approx(40 / 1.2, abs=.05)
+    assert all(line["confidence"] == "approximate" for line in doc["lines"])
+    undated = {**cat, "duration": None}
+    doc = compile_track(raw, [undated], duration=130 / 1.2)
+    assert doc["verification"] == "unadjusted" and doc["clock"] is None
     assert doc["lines"][0]["start"] == cat["lines"][0]["start"]
     assert all(line["confidence"] == "unadjusted" for line in doc["lines"])
     assert "sin ajustar" in doc["sourceName"]
@@ -117,7 +123,7 @@ def test_many_heard_words_and_no_catalog_line_is_another_song():
                         "end": 5 * i + 3, "words": []} for i in range(10)]}
     assert compile_track(other, [cat], duration=130) is None
     few = {"lines": other["lines"][:3]}
-    assert compile_track(few, [cat], duration=130)["verification"] == "unadjusted"
+    assert compile_track(few, [cat], duration=130)["verification"] == "approximate"
 
 
 def test_chorus_heard_at_another_verse_is_not_a_new_section():
@@ -151,3 +157,36 @@ def test_transcribed_words_fill_audio_no_segment_reaches():
     tail = doc["lines"][-1]
     assert tail["confidence"] == "transcribed" and tail["start"] == 118
     assert cat["lines"][11]["text"] not in [line["text"] for line in doc["lines"]]
+
+
+def test_phrase_starts_shape_the_clock_when_no_word_is_recognised():
+    import random
+
+    from singlayer.shape_clock import fit_shape_clock
+
+    rng = random.Random(7)
+    starts, t = [], 8.0
+    while t < 200:
+        starts.append(round(t, 2))
+        t += rng.choice([2.5, 3, 3.5, 4, 6, 9])
+    cat = {"source": "lrclib", "duration": 210, "lines": [
+        {"index": i, "id": f"c{i}", "text": f"{WORDS[i % 12]} line {i} {WORDS[(i * 5) % 12]}", "start": s,
+         "end": s + 2, "translation": "", "words": []} for i, s in enumerate(starts)]}
+    speed, lag = 1.25, 3.0
+    # A deaf engine: one doubtful syllable per phrase, no catalog word at all.
+    heard = {"lines": [{"text": "mm", "start": round(s / speed + lag + rng.uniform(-.15, .15), 2),
+                        "end": round(s / speed + lag + 1.5, 2), "words": []}
+                       for s in starts if rng.random() > .4]}
+    duration = 210 / speed + lag
+    clock = fit_shape_clock(heard, cat, duration)
+    assert clock["basis"] == "onsets" and clock["speed"] == pytest.approx(speed, abs=.01)
+    assert clock["offset"] == pytest.approx(-lag * speed, abs=.6)
+    doc = compile_track(heard, [cat], duration=duration)
+    assert doc["verification"] == "shaped" and doc["clock"]["speed"] == pytest.approx(speed, abs=.01)
+    assert [line["text"] for line in doc["lines"]] == [line["text"] for line in cat["lines"]]
+    assert doc["lines"][10]["start"] == pytest.approx(starts[10] / speed + lag, abs=.6)
+    assert all(line["confidence"] == "shaped" for line in doc["lines"])
+    # Too few heard phrases: only the length ratio remains.
+    deaf = {"lines": heard["lines"][:3]}
+    assert fit_shape_clock(deaf, cat, duration)["basis"] == "duration"
+    assert fit_shape_clock(deaf, {**cat, "duration": None}, duration) is None

@@ -1593,6 +1593,14 @@ class Dashboard(QWidget):
                             self.activity.setText(
                                 f"Letra del catálogo · reloj estimado {clock['speed']:.2f} × · {clock['anchors']} referencias"
                                 f" · el audio solo confirma {document.get('coverage', 0):.0%} de la voz")
+                        elif verification == "shaped":
+                            self.activity.setText(
+                                f"Letra del catálogo · reloj por la forma de la voz {clock['speed']:.2f} ×"
+                                " · sin palabras reconocidas")
+                        elif verification == "approximate":
+                            self.activity.setText(
+                                f"Letra del catálogo · reloj aproximado por duración {clock['speed']:.2f} ×"
+                                " · el motor oyó muy poco de la voz")
                         elif verification == "unadjusted":
                             self.activity.setText("Letra del catálogo · tiempos sin ajustar · el motor oyó muy poco de la voz")
                         else:

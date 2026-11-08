@@ -21,6 +21,7 @@ import statistics
 from difflib import SequenceMatcher
 
 from .alignment import tokenize
+from .shape_clock import fit_shape_clock
 
 MIN_ANCHORS = 3
 MIN_SPAN = 15
@@ -294,7 +295,10 @@ def compile_track(raw, catalogs, duration, *, partial=False):
                segment explains stay as transcribed lines (a cut-in, an outro).
     estimated  a clock holds (>= MIN_ANCHORS) but it explains less of the voice:
                every line on that one clock, nothing transcribed replaces it.
-    unadjusted no clock at all: the catalog with its own times. An engine that
+    shaped     no words anchored, but the heard phrase starts follow the catalog
+               line starts at one speed (shape_clock): every line on that clock.
+    approximate only the catalog/audio length ratio gives the speed.
+    unadjusted nothing at all: the catalog with its own times. An engine that
                hears little (CPU Crisper on sped-up singing) must never swap the
                lyric for what it guessed.
     None       no timed catalog, or positive evidence of other words: the
@@ -329,8 +333,27 @@ def compile_track(raw, catalogs, duration, *, partial=False):
         return None
     heard = sum(hearing_count(raw, catalog) for catalog in timed)
     if heard == 0 and len(word_stream(raw)) >= DOUBT_WORDS:
+        # Many words heard and none from any catalog: other words are being
+        # sung. Rhythm cannot tell two songs at one tempo apart, so the shape
+        # clock below never overrides this.
         return None
     catalog = timed[0]
+    shaped = [(clock, candidate) for candidate in timed if (clock := fit_shape_clock(raw, candidate, duration))]
+    by_onsets = [item for item in shaped if item[0]["basis"] == "onsets"]
+    if by_onsets:
+        clock, catalog = max(by_onsets, key=lambda item: item[0]["score"])
+        segment = {**clock, "pairs": [], "audio_start": 0, "audio_end": duration}
+        lines = [{**line, "confidence": "shaped"} for line in _place(catalog, [segment])]
+        return _finish(catalog, lines, duration, verification="shaped", clock={**clock, "anchors": 0}, coverage=0,
+                       structure="continuous", segments=1, catalog_matches=heard,
+                       sourceName=f"Letra del catálogo · reloj por la forma de la voz {clock['speed']:.2f}×")
+    if shaped:
+        clock, catalog = shaped[0]
+        segment = {**clock, "pairs": [], "audio_start": 0, "audio_end": duration}
+        lines = [{**line, "confidence": "approximate"} for line in _place(catalog, [segment])]
+        return _finish(catalog, lines, duration, verification="approximate", clock={**clock, "anchors": 0}, coverage=0,
+                       structure="continuous", segments=1, catalog_matches=heard,
+                       sourceName=f"Letra del catálogo · reloj aproximado por duración {clock['speed']:.2f}×")
     lines = [{**line, "end": max(_end(line), line["start"] + .5), "confidence": "unadjusted"} for line in catalog["lines"]]
     return _finish(catalog, lines, duration, verification="unadjusted", clock=None, coverage=0, structure="unknown",
                    segments=0, catalog_matches=heard,

@@ -1547,7 +1547,22 @@ class Dashboard(QWidget):
                         self.progress.setValue(100)
                         self.progress.setFormat("Pista completa lista")
                         self.reading_changed()
-                        self.activity.setText("Pista completa analizada · tiempos estimados" if self.full_document else "Pista completa analizada · sin palabras fiables")
+                        document = self.full_document or {}
+                        clock = document.get("clock")
+                        verification = document.get("verification")
+                        if verification == "verified":
+                            structure = " · tramos repetidos o cortados" if (document.get("segments") or 1) > 1 else ""
+                            self.activity.setText(
+                                f"Letra verificada con el audio · {clock['speed']:.2f} × · {clock['anchors']} referencias"
+                                f" · cubre {document.get('coverage', 0):.0%} de la voz{structure}")
+                        elif verification == "estimated":
+                            self.activity.setText(
+                                f"Letra del catálogo · reloj estimado {clock['speed']:.2f} × · {clock['anchors']} referencias"
+                                f" · el audio solo confirma {document.get('coverage', 0):.0%} de la voz")
+                        elif verification == "unadjusted":
+                            self.activity.setText("Letra del catálogo · tiempos sin ajustar · el motor oyó muy poco de la voz")
+                        else:
+                            self.activity.setText("Pista completa analizada · tiempos estimados" if self.full_document else "Pista completa analizada · sin palabras fiables")
                     elif "fatal" in event:
                         self.activity.setText(event["fatal"])
                 except (ValueError, KeyError, TypeError):
@@ -1570,7 +1585,9 @@ class Dashboard(QWidget):
         process.errorOccurred.connect(failed)
         payload = json.dumps({"url": url, "track": dict(self.track), "engine": engine["backend"],
                               "engine_signature": engine.get("sha256", engine.get("model_revision", engine.get("model", ""))),
-                              "route": self.lyric_policy()["route"], "catalog": self.document}).encode()
+                              "route": self.lyric_policy()["route"], "catalog": self.document,
+                              "catalogs": [candidate for candidate in [self.document, *self.catalog_candidates]
+                                           if candidate and candidate.get("lines")]}).encode()
         process.started.connect(lambda: (process.write(payload), process.closeWriteChannel()))
         self.progress.setRange(0, 100)
         process.start(sys.executable, ["-m", "singlayer.worker", "full-track"])

@@ -28,9 +28,15 @@ def test_invalid_token_timing_keeps_only_measured_segment():
 
 def test_silence_and_invalid_segments_never_become_lyrics():
     assert whisper_document(payload(no_speech_prob=.9), 0, 12) is None
-    for change in ({"end": 40}, {"start": float("nan")}, {"text": "bad\x00text"}):
+    for change in ({"end": .5}, {"start": float("nan")}, {"text": "bad\x00text"}):
         with pytest.raises(ValueError):
             whisper_document(payload(**change), 0, 12)
+
+
+def test_segments_over_padding_are_clipped_or_dropped_not_fatal():
+    doc = whisper_document(payload(end=40), 0, 12)
+    assert (doc["lines"][0]["start"], doc["lines"][0]["end"]) == (1, 12)
+    assert whisper_document(payload(start=13, end=15), 0, 12) is None
 
 
 def test_dtw_envelope_excludes_leading_music_without_claiming_word_boundaries():

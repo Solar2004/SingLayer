@@ -19,7 +19,9 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from .alignment import unique_match
+from .diagnostics import record
 from .live_transcription import merge_transcript
+from .track_alignment import compile_track
 from .transcription import transcribe_window
 
 MAX_DURATION = 900
@@ -151,7 +153,8 @@ async def current_playhead(track, fallback, duration):
 
 def prepare_result(result, data):
     raw = result.get("raw_document", result.get("document"))
-    return {**result, "document": compile_document(raw, data.get("catalog"), data.get("route")),
+    return {**result, "document": compile_document(raw, data.get("catalog"), data.get("route"),
+                                                   catalogs=data.get("catalogs"), duration=result.get("duration")),
             "raw_document": compile_document(raw, route="transcript")}
 
 
@@ -173,9 +176,15 @@ def cached_result(directory, data):
     return None
 
 
-def compile_document(raw, catalog=None, route="alignment", *, complete=True):
+def compile_document(raw, catalog=None, route="alignment", *, complete=True, catalogs=None, duration=None):
     if not raw:
         return None
+    if route == "alignment":
+        # The catalog is the lyric; the audio decides only how it is placed.
+        # Partial results place it as soon as a clock holds, never before.
+        verified = compile_track(raw, catalogs or ([catalog] if catalog else []), duration, partial=not complete)
+        if verified:
+            return verified
     result = json.loads(json.dumps(raw))
     matched = 0
     for line in result["lines"]:
@@ -254,6 +263,7 @@ async def analyze(data, emit):
         position = max(0, clock_track.get('position', 0))
         playing = clock_track.get('playing', False)
         windows_done = 0
+        discarded = 0
         recent_latency = 12
         while remaining:
             # Keep up with playback as extraction and inference consume wall time.
@@ -271,7 +281,14 @@ async def analyze(data, emit):
                 wav.setframerate(16000)
                 wav.writeframes(chunk)
             inference_started = time.monotonic()
-            doc = await transcribe_window(buf.getvalue(), start)
+            try:
+                doc = await transcribe_window(buf.getvalue(), start)
+            except ValueError as error:
+                # One window with an invalid engine response must not abort the
+                # whole track: keep the rest, and keep the reason (never lyrics).
+                record('full_track', 'window_discarded', detail=error)
+                doc = None
+                discarded += 1
             recent_latency = time.monotonic() - inference_started
             raw = merge_transcript(raw, doc)
             windows_done += 1
@@ -279,7 +296,11 @@ async def analyze(data, emit):
                 partial = {'document': compile_document(raw, data.get('catalog'), data.get('route'), complete=False),
                            'raw_document': compile_document(raw, route='transcript', complete=False), 'duration': measured}
                 emit({'full_partial': partial, 'completed': windows_done, 'total': len(starts)})
-        result = {'document': compile_document(raw, data.get('catalog'), data.get('route')),
+        if discarded and discarded == len(starts):
+            # Every window invalid is an engine fault, not a silent track: never cache it.
+            raise RuntimeError("El motor local no devolvió ninguna transcripción válida")
+        result = {'document': compile_document(raw, data.get('catalog'), data.get('route'),
+                                               catalogs=data.get('catalogs'), duration=measured),
                   'raw_document': compile_document(raw, route='transcript'),
                   'duration': measured, 'title': info.get('title'), 'url': url,
                   'engine': data['engine'], 'engine_signature': data.get('engine_signature', ''), 'windows': len(starts)}

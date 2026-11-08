@@ -18,21 +18,33 @@ def calibrate(first, second):
     return offset, speed
 
 
-def unique_match(text, lines):
-    """Match one ASR phrase to 1–3 catalog lines; repeated choruses are ambiguous."""
+def tokenize(value):
+    """Comparable lyric tokens: words, or single CJK characters."""
     import re
     import unicodedata
+
+    value = unicodedata.normalize("NFKC", value).casefold()
+    # Decoration must not split words or distinguish typographic apostrophes.
+    value = "".join(char for char in value if unicodedata.category(char) != "Cf")
+    value = re.sub(r"(?<=\w)['’ʼ](?=\w)", "", value)
+    return re.findall(r"[\u3040-\u30ff\u3400-\u9fff]|[^\W\u3040-\u30ff\u3400-\u9fff]+", value)
+
+
+def unique_match(text, lines, *, minimum=None):
+    """Match one ASR phrase to 1–3 catalog lines; repeated choruses are ambiguous.
+
+    `minimum` words (default 4, or 8 CJK characters) may be lowered only when
+    the caller has already narrowed `lines` by an independent clue such as time;
+    the score is then the share of the heard words found in order in the line.
+    """
+    import re
     from difflib import SequenceMatcher
 
-    def words(value):
-        value = unicodedata.normalize("NFKC", value).casefold()
-        # Decoration must not split words or distinguish typographic apostrophes.
-        value = "".join(char for char in value if unicodedata.category(char) != "Cf")
-        value = re.sub(r"(?<=\w)['’ʼ](?=\w)", "", value)
-        return re.findall(r"[\u3040-\u30ff\u3400-\u9fff]|[^\W\u3040-\u30ff\u3400-\u9fff]+", value)
+    words = tokenize
 
     query = words(text)
-    if len(query) < (8 if any(re.search(r"[\u3040-\u30ff\u3400-\u9fff]", token) for token in query) else 4):
+    cjk = any(re.search(r"[\u3040-\u30ff\u3400-\u9fff]", token) for token in query)
+    if len(query) < (minimum * (2 if cjk else 1) if minimum else 8 if cjk else 4):
         return None
     scored = []
     for start in range(len(lines)):
@@ -41,7 +53,11 @@ def unique_match(text, lines):
             candidate = words(" ".join(line["text"] for line in group))
             if not candidate:
                 continue
-            ratio = SequenceMatcher(None, query, candidate, autojunk=False).ratio()
+            matcher = SequenceMatcher(None, query, candidate, autojunk=False)
+            if minimum:
+                ratio = sum(block.size for block in matcher.get_matching_blocks()) / len(query)
+            else:
+                ratio = matcher.ratio()
             scored.append((ratio, start, len(group)))
     scored.sort(reverse=True)
     if not scored or scored[0][0] < .82:

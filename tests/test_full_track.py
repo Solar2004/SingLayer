@@ -140,6 +140,9 @@ async def test_progressive_result_precedes_completion_and_replay_needs_no_networ
         if len(calls) == 2:
             assert any('full_partial' in event for event in events)
             assert not any('full_result' in event for event in events)
+        if start == 16:
+            # One window with an invalid engine response is skipped, not fatal.
+            raise ValueError('CrisperWhisper devolvió tiempos inválidos')
         return {'lines': [{'text': f'Measured phrase at {start}', 'start': start+2, 'end': start+4, 'words': []}]}
     monkeypatch.setattr(full, 'run_command', command)
     monkeypatch.setattr(full.shutil, 'which', lambda name: name)
@@ -151,6 +154,8 @@ async def test_progressive_result_precedes_completion_and_replay_needs_no_networ
     assert calls[0] == 48
     assert set(calls) == set(window_positions(duration))
     assert events[-1]['full_result']['duration'] == duration
+    assert events[-1]['full_result']['windows'] == len(window_positions(duration))
+    assert len(events[-1]['full_result']['raw_document']['lines']) == len(window_positions(duration)) - 1
     async def forbidden(*args, **kwargs):
         raise AssertionError('A replay must not download or transcribe again')
     monkeypatch.setattr(full, 'run_command', forbidden)

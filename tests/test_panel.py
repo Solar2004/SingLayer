@@ -403,7 +403,8 @@ def test_no_catalog_shows_crisper_words_with_original_acoustic_times(panel, monk
     panel.engine_preference = "auto"
     panel.track = TRACK
     panel.job_event({"finished": True, "result": {"plain": "Untimed text cannot supply a clock"}})
-    assert panel.lyric_policy() == {"route": "transcript", "engine": "crisper"}
+    # The installed GPU engine is preferred for singing; measured words keep their times.
+    assert panel.lyric_policy() == {"route": "transcript", "engine": "auto"}
     panel.observed_document = {"source": "crisperwhisper-local", "timing": "Word", "lines": [
         {"text": "Actual timed words", "start": 10, "end": 14, "translation": "", "words": [
             {"text": "Actual", "start": 10, "end": 11},

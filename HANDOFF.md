@@ -1,7 +1,35 @@
 # SingLayer — handoff completo
 
-Actualizado: 2026-10-04 (validación completa y runtime instalado). Este archivo es el punto de entrada canónico y debe leerse
+Actualizado: 2026-11-08 (letra verificada con el audio). Este archivo es el punto de entrada canónico y debe leerse
 antes de docs/REQUESTS.md o documentación histórica. No se necesita la conversación.
+
+## Letra verificada con el audio — última entrega (2026-11-08)
+
+236 pruebas pasan. Diagnóstico con audio real del usuario (dos pistas SoundCloud aceleradas): CrisperWhisper small en CPU
+no decodifica canto acelerado (0 palabras en 5 de 7 ventanas y 1 en las otras dos; Whisper large-v3-turbo Vulkan
+decodifica 63 y 66 palabras en las dos ventanas con voz de esa misma pista), y
+alinea sobre la ventana rellenada a 30 s, de modo que una palabra fuera del audio hacía que `transcript_document`
+lanzara ValueError y `full_track.analyze` abortara la pista entera. Cambios:
+
+- `transcription.py`: las palabras o segmentos que empiezan dentro del relleno se descartan y los que solo rebasan el final
+  se recortan; ya no se descarta la ventana. `full_track.py` captura ValueError por ventana y lo registra con mensaje
+  saneado (`diagnostics.record(..., detail=)`); nunca letras.
+- `lyrics_policy.py`: sin catálogo, el motor por defecto es el instalado en GPU (`auto`), no Crisper.
+- `workflow.metadata_lookup`: todas las lecturas del título se buscan a la vez y se conservan todos los catálogos
+  encontrados («fine - Lemon Demon» solo acertaba en la tercera variante). `worker.document` conserva `duration` del catálogo.
+- Nuevo `track_alignment.py` (pista completa, ruta alignment): la transcripción se convierte en un flujo de palabras con
+  tiempo; cada línea del catálogo se busca en él; las oídas una sola vez fijan un reloj (velocidad y desfase, Theil-Sen);
+  el reloj resuelve estribillos y líneas cortas; las anclas se agrupan en tramos por desfase (un corte o un bucle cambia
+  el desfase; dos tramos nunca comparten tiempo); la cobertura es la fracción de palabras oídas dentro de algún tramo.
+  Gana el catálogo con más cobertura si supera 0,6; cada línea lleva `confidence`: verified / estimated / transcribed.
+  El panel muestra «Letra verificada con el audio · 1.21 × · N referencias · cubre X % de la voz».
+- Medido sobre «fine - Lemon Demon // sped up» (221 s): con Whisper, velocidad 1,206×, 35 anclas, 63/63 líneas
+  colocadas, cobertura 0,997, una sola sección; con la transcripción Crisper en caché, 1,211×, 23 anclas, cobertura 0,78.
+  La relación de duraciones catálogo/audio (1,27) no es fiable como velocidad: incluye silencio del original.
+
+Pendiente: probar en el panel con la extensión (el servicio local estaba ocupado por un análisis del usuario durante esta
+entrega); pronunciación zh/ru (frente 4 del plan); aclarar por qué una ejecución anterior en la app guardó 113 palabras
+de Whisper donde el mismo motor da 340 (`merge_transcript` con ventanas fuera de orden o compilación distinta).
 
 ## Preparación de versión0.2.0 — última entrega
 

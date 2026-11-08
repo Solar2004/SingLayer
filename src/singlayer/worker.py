@@ -4,6 +4,7 @@ import asyncio
 import importlib.util
 import io
 import json
+import math
 import os
 import shutil
 import signal
@@ -58,20 +59,26 @@ async def command(argv, *, data=None, timeout=22, limit=4_000_000):
                 await process.wait()
 
 
-def document(lines, provider, title, artist):
+def document(lines, provider, title, artist, duration=None):
+    """`duration` is the catalog recording length: it lets the audio clock be checked."""
     from kotonoha.lyrics.models import LyricsDocument, TimingKind, validate_document
 
     timed = tuple(lines)
     if not timed or len(timed) > 4096:
         return None
     timing = TimingKind.WORD if any(line.has_word_timing for line in timed) else TimingKind.LINE
-    validate_document(LyricsDocument(source_id=provider, timing=timing, lines=timed))
+    # Providers report 0 or missing lengths; those must not reject the lyrics.
+    if (not isinstance(duration, (int, float)) or isinstance(duration, bool)
+            or not math.isfinite(duration) or duration <= 0):
+        duration = None
+    validate_document(LyricsDocument(source_id=provider, timing=timing, lines=timed, duration_s=duration))
     return {
         "source": provider,
         "sourceName": provider,
         "title": title,
         "artist": artist,
         "timing": timing.value,
+        "duration": duration,
         "lines": [asdict(line) for line in timed],
     }
 
@@ -92,7 +99,8 @@ async def provider_search(data):
             )
         if not artifact:
             return {}
-        return {"document": document(artifact.lines, provider, artifact.title, artifact.artist)}
+        return {"document": document(artifact.lines, provider, artifact.title, artifact.artist,
+                                     getattr(artifact, "duration_s", None))}
     if provider not in {"Musixmatch", "Megalobiz", "Genius"}:
         raise ValueError("Proveedor desconocido")
     if importlib.util.find_spec("syncedlyrics") is None:
@@ -141,7 +149,8 @@ async def alternatives(data):
         if isinstance(result, BaseException):
             continue
         for artifact in result:
-            doc = document(artifact.lines, "lrclib", artifact.title, artifact.artist)
+            doc = document(artifact.lines, "lrclib", artifact.title, artifact.artist,
+                           getattr(artifact, "duration_s", None))
             if doc and doc not in documents:
                 documents.append(doc)
     return {"documents": documents[:20], "failed": all(isinstance(r, BaseException) for r in results)}
@@ -296,7 +305,7 @@ def main():
         record(sys.argv[1], "TimeoutError")
         emit({"fatal": "Tiempo de espera agotado: el servicio no respondió. Revisa la conexión y reintenta."})
     except Exception as error:
-        record(sys.argv[1], type(error).__name__, status=getattr(error, "status", None))
+        record(sys.argv[1], type(error).__name__, status=getattr(error, "status", None), detail=error)
         emit({"fatal": f"{type(error).__name__}: {error}"[:500]})
 
 

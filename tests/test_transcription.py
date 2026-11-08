@@ -16,10 +16,21 @@ def test_no_timed_words_is_not_invented_lyrics():
     assert transcript_document({"words": []}, 0, 12) is None
 
 
-@pytest.mark.parametrize("start,end", [(-1, 2), (3, 1), (1, 20), (float("nan"), 2)])
+@pytest.mark.parametrize("start,end", [(-1, 2), (3, 1), (float("nan"), 2)])
 def test_bad_timestamps_rejected(start, end):
     with pytest.raises(ValueError):
         transcript_document({"words": [{"start": start, "end": end, "word": "Demo"}]}, 0, 12)
+
+
+def test_words_aligned_over_padding_are_clipped_or_dropped_not_fatal():
+    # CrisperWhisper aligns over a 30 s padded window: a sung word may overrun
+    # the captured audio and silence words may land in the padding.
+    payload = {"words": [{"start": 10, "end": 13, "word": "Sung"},
+                         {"start": 14, "end": 15, "word": "Padding"}]}
+    doc = transcript_document(payload, 50, 12)
+    assert [w["text"] for w in doc["lines"][0]["words"]] == ["Sung"]
+    assert (doc["lines"][0]["start"], doc["lines"][0]["end"]) == (60, 62)
+    assert transcript_document({"words": [{"start": 12, "end": 15, "word": "Padding"}]}, 50, 12) is None
 
 
 def test_word_timestamps_survive_browser_anchor_and_overlay_protocol():

@@ -251,20 +251,23 @@ async def resolve(track, invoke, emit, *, recognize=False, audio_allowed=False):
         return None
 
     async def metadata_lookup():
+        # Every reading of the title (artist order, uploader dropped) is searched
+        # at once and every catalog found is kept: the audio decides between
+        # them later, and a wrong first reading no longer hides the right one.
+        if not candidates:
+            return None
+        emit(
+            {
+                "stage": "metadata-alternative",
+                "state": "running",
+                "detail": f"Buscando {len(candidates)} variantes · {candidates[0]['title']}",
+            }
+        )
+        results = await asyncio.gather(*(lookup(candidate) for candidate in candidates))
         found = []
-        for index, candidate in enumerate(candidates, 1):
-            emit(
-                {
-                    "stage": "metadata-alternative",
-                    "state": "running",
-                    "detail": f"Buscando variante {index}/{len(candidates)} · {candidate['title']}",
-                }
-            )
-            result = await lookup(candidate)
-            if result:
+        for result in results:
+            if result and result["document"] not in found:
                 found.append(result["document"])
-                if track.get("source") != "SoundCloud" or len(found) >= 2:
-                    break
         if found:
             return {"document": found[0], "candidates": found,
                     "evidence": {"confirmed": False, "strategy": "metadata"}}

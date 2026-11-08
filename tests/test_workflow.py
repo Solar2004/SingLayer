@@ -140,6 +140,50 @@ async def test_soundcloud_song_artist_order_retried():
     assert any(d["title"] == "Bimbo Doll" for d in calls)
 
 
+@pytest.mark.asyncio
+async def test_every_title_reading_is_searched_at_once_and_all_catalogs_are_kept():
+    # "fine - Lemon Demon": the first reading takes "fine" as the artist; the
+    # split reading is the right one. Both must be queried together and kept.
+    entered, both = set(), asyncio.Event()
+
+    async def invoke(action, data, timeout):
+        entered.add((data["title"], data["artist"]))
+        if len({title for title, _ in entered}) >= 2:
+            both.set()
+        await asyncio.wait_for(both.wait(), 1)
+        if data["provider"] == "lrclib" and (data["title"], data["artist"]) in {
+                ("Lemon Demon", "fine"), ("fine", "Lemon Demon")}:
+            return {"document": {"source": f"{data['title']}|{data['artist']}", "lines": [{"text": "x"}]}}
+        return {}
+
+    result = await resolve({"title": "fine - Lemon Demon // sped up", "artist": "Uploader",
+                            "source": "SoundCloud"}, invoke, lambda e: None)
+    assert len(result["candidates"]) == 2
+    assert {doc["source"] for doc in result["candidates"]} == {"Lemon Demon|fine", "fine|Lemon Demon"}
+
+
+def test_catalog_document_keeps_recording_duration():
+    from kotonoha.lyrics.lrc_parser import parse_lrc
+
+    from singlayer.worker import document
+
+    lines = parse_lrc("[00:01.00]Original demo\n[00:04.00]Second line")
+    assert document(lines, "lrclib", "Demo", "Singer", 261.0)["duration"] == 261.0
+    assert document(lines, "lrclib", "Demo", "Singer")["duration"] is None
+    assert document(lines, "lrclib", "Demo", "Singer", "261")["duration"] is None
+    # Providers report 0 for unknown lengths; the lyrics must still be accepted.
+    assert document(lines, "lrclib", "Demo", "Singer", 0)["duration"] is None
+
+
+@pytest.mark.asyncio
+async def test_unsearchable_title_yields_no_catalog_instead_of_crashing():
+    async def invoke(action, data, timeout):
+        return {}
+
+    result = await resolve({"title": "- ", "artist": "", "source": "SoundCloud"}, invoke, lambda e: None)
+    assert not result.get("document")
+
+
 def test_decorative_titles_and_uploader_fallback_are_bounded():
     variants = search_candidates(
         {"title": "★ Ｓｉｎｇｅｒ - Ｓｏｎｇ (slowed).mp3", "artist": "Uploader", "source": "SoundCloud"}

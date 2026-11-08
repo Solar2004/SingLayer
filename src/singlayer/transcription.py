@@ -24,16 +24,22 @@ def transcript_document(payload, window_start, duration):
         text = word["word"]
         if not isinstance(text, str) or len(text) > 2000 or any(ord(c) < 32 for c in text):
             raise ValueError("Texto de CrisperWhisper inválido")
-        if not (math.isfinite(start) and math.isfinite(end) and 0 <= start <= end <= duration + 0.1):
-            raise ValueError("CrisperWhisper devolvió tiempos fuera del fragmento")
+        if not (math.isfinite(start) and math.isfinite(end) and 0 <= start <= end):
+            raise ValueError("CrisperWhisper devolvió tiempos inválidos")
         if start < previous_end:
             raise ValueError("Palabras de CrisperWhisper solapadas")
         previous_end = end
+        # The engine aligns over a window padded to 30 s: words placed in the
+        # padding are not sung in this fragment; words that only overrun its end
+        # keep their measured start and are clipped to the captured audio.
+        if start >= duration:
+            continue
+        end = min(end, duration)
         if not text.strip() or end <= start:
             continue
         # Upstream strips spaces from word strings; restore display separators
         # by language without redistributing measured word spans.
-        timed = {"start": window_start + start, "end": window_start + min(end, duration), "text": text}
+        timed = {"start": window_start + start, "end": window_start + end, "text": text}
         if current and (timed["start"] - current[-1]["end"] > .8 or len(current) >= 12):
             groups.append(current)
             current = []
@@ -87,10 +93,15 @@ def whisper_document(payload, window_start, duration):
         if float(segment.get("avg_logprob", 0)) < -1:
             continue
         if (not all(math.isfinite(v) for v in (start, end))
-                or not previous <= start < end <= duration + .1
+                or not previous <= start < end
                 or len(text) > 2000 or any(ord(c) < 32 for c in text)):
             raise ValueError("Whisper.cpp devolvió tiempos o texto inválidos")
         previous = end
+        # Segments decoded over the 30 s padding are not in this fragment;
+        # a segment that only overruns the end is clipped to the audio.
+        if start >= duration:
+            continue
+        end = min(end, duration)
         words = []
         token_end = start
         valid_tokens = True

@@ -82,6 +82,39 @@ def select_pipewire_stream(objects, title="", browser=""):
     return {"backend": "pipewire", "serial": candidates[0]["object.serial"]}
 
 
+def audible_browsers(inputs=(), objects=()):
+    """Names of the browsers currently playing, from pactl inputs and/or PipeWire nodes."""
+    names = {}
+    for stream in inputs if isinstance(inputs, list) else []:
+        props = (stream.get("properties") if isinstance(stream, dict) else None) or {}
+        name = str(props.get("application.name") or props.get("application.process.binary") or "")
+        if matches_browser(name) and not stream.get("corked") and not stream.get("mute"):
+            names.setdefault(name.casefold(), name)
+    for node in objects if isinstance(objects, list) else []:
+        if not isinstance(node, dict) or node.get("type") != "PipeWire:Interface:Node":
+            continue
+        info = node.get("info") or {}
+        props = info.get("props") or {}
+        name = str(props.get("application.name") or props.get("application.process.binary") or "")
+        if props.get("media.class") == "Stream/Output/Audio" and info.get("state") == "running" and matches_browser(name):
+            names.setdefault(name.casefold(), name)
+    return sorted(names.values(), key=str.casefold)
+
+
+def isolation_message(names, browser=""):
+    """Why no single browser stream could be isolated, in the user's terms."""
+    chosen = browser if browser and browser.casefold() != "auto" else ""
+    if chosen and not any(matches_browser(name, chosen) for name in names):
+        heard = f" · ahora suena {', '.join(names)}" if names else " · ningún navegador está reproduciendo"
+        return f"El navegador elegido ({chosen}) no suena{heard}"
+    if len(names) > 1 and not chosen:
+        return (f"Suenan {len(names)} navegadores a la vez ({', '.join(names)}) · "
+                "elige el navegador en ⋯ o pausa los demás")
+    if not names:
+        return "No se puede aislar el audio del navegador · ningún navegador está reproduciendo"
+    return "No se puede aislar el audio del navegador"
+
+
 def capture_command(target):
     if target and target.get("backend") == "pipewire":
         serial = target.get("serial")

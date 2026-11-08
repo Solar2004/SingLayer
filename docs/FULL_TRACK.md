@@ -18,7 +18,7 @@ El audio temporal se elimina al terminar o cancelar. Se guardan hasta 16 resulta
 
 ## Entrega progresiva
 
-Las primeras letras aparecen por fragmentos mientras se prepara el resto, con prioridad al segundo actual. Repetir una versión ya analizada consulta caché local antes de la web; hasta16 resultados por24horas/modelo. [Mediciones y límites de velocidad](PROGRESSIVE_TIMING.md).
+Las primeras letras aparecen por fragmentos mientras se prepara el resto, con prioridad al segundo actual. Whisper.cpp tarda en la RX 590 unos 9 s por ventana de 24 s (flash attention lo dejaría en 4,5 s, pero whisper.cpp desactiva con ella los tiempos DTW que separan la voz de la música inicial; se mantiene desactivada). Si el catálogo llega después de que el análisis haya empezado, el panel lo coloca igualmente sobre las frases oídas: la transcripción nunca sustituye a una letra conocida. Repetir una versión ya analizada consulta caché local antes de la web; hasta16 resultados por24horas/modelo. [Mediciones y límites de velocidad](PROGRESSIVE_TIMING.md).
 
 ## Límites
 

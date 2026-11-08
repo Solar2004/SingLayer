@@ -77,7 +77,7 @@ async def run_live(data, emit):
 
 async def _run_live(data, emit):
     # Local import avoids a worker-module import cycle.
-    from .worker import audio_target
+    from .worker import audio_target, isolation_reason
 
     expected = data["track"]["id"]
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2)) as session:
@@ -109,7 +109,7 @@ async def _run_live(data, emit):
             raise PlaybackChanged()
         target = await audio_target(track["title"])
         if not target:
-            raise RuntimeError("No se puede aislar el audio del navegador")
+            raise RuntimeError(await isolation_reason())
         anchor = await status()
         started = time.monotonic()
         process = await asyncio.create_subprocess_exec(

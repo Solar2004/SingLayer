@@ -72,9 +72,14 @@ async def test_ambiguous_browser_never_records(monkeypatch):
     async def forbidden(*args):
         pytest.fail("Must not capture ambiguous audio")
 
+    async def reason():
+        return "Suenan 2 navegadores a la vez (Brave, Vivaldi) · elige el navegador en ⋯ o pausa los demás"
+
     monkeypatch.setattr("singlayer.worker.audio_target", missing)
+    monkeypatch.setattr("singlayer.worker.isolation_reason", reason)
     monkeypatch.setattr("singlayer.worker.browser_sample", forbidden)
-    assert (await recognize())["missing"]
+    result = await recognize()
+    assert result["missing"] and "Vivaldi" in result["error"]
 
 
 @pytest.mark.asyncio

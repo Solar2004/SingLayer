@@ -3,7 +3,35 @@
 Actualizado: 2026-11-08 (el catálogo es la letra; el audio solo da el reloj). Este archivo es el punto de entrada
 canónico y debe leerse antes de docs/REQUESTS.md o documentación histórica. No se necesita la conversación.
 
-## El catálogo es la letra — última entrega (2026-11-08, tarde)
+## Prueba en vivo del usuario — última entrega (2026-11-08, noche)
+
+254 pruebas pasan. Dos pistas «I miss the rage» sped up en SoundCloud con Whisper GPU: la primera (sin catálogo) estuvo
+83 s en blanco y la segunda (con catálogo) acabó en «No se puede aislar el audio del navegador». Diagnóstico con el
+audio real de la primera (10 ventanas) y `pactl`/`pw-dump`:
+
+- Latencia real de Whisper GPU: 8,5–10,6 s por ventana de 24 s (10 ventanas ≈ 90 s por canción), no el 1 s/11 s del
+  benchmark con habla. Medido en la RX 590: `--flash-attn` baja a 4,5 s, **pero whisper.cpp desactiva DTW con flash
+  attention** (`whisper.cpp:3818`, «dtw_token_timestamps is not supported with flash_attn - disabling»; comprobado con
+  el servidor: `dtw = 0`). Sin DTW la envolvente de voz desaparece y cada línea arrastra la música inicial, así que
+  `whisper_service` sigue con `--no-flash-attn`. Decisión abierta para el usuario: velocidad ×2 o precisión de tiempos.
+- `transcription.whisper_document` descartaba una ventana entera si la envolvente DTW de un segmento acababa después
+  del inicio nominal del siguiente (6,26 s frente a 6,0 s en la ventana 80 s). Ahora un solape ≤ 1,5 s (`MAX_OVERLAP`)
+  recorta el inicio del segundo segmento; un segmento sin tramo propio se omite; un solape mayor, texto o tiempos no
+  finitos siguen siendo fatales. Las 10 ventanas de la pista se aceptan (antes 8).
+- El análisis completo arranca con la reproducción y el catálogo puede llegar unos segundos después: el worker
+  devolvía la transcripción desnuda (`source=full-audio`, sin `verification`) y el panel la mostraba. Nuevo
+  `Dashboard.refresh_full_document` compila el catálogo sobre las frases oídas en el panel al llegar el catálogo o un
+  parcial/resultado sin él; `announce_full_result` actualiza franja y actividad.
+- Con Brave y Vivaldi sonando a la vez, `select_stream` rechaza la ambigüedad (Chromium pone `media.name=Playback`, el
+  título nunca desempata) y el mensaje no decía por qué. `browser_audio.audible_browsers` + `isolation_message` y
+  `worker.isolation_reason` producen «Suenan 2 navegadores a la vez (Brave, Vivaldi) · elige el navegador en ⋯ o pausa
+  los demás»; también «ningún navegador está reproduciendo» y «el navegador elegido no suena». Nota: `pactl -f json`
+  devuelve `(null)` en `media.name` con caracteres no ASCII (comprobado), por eso la salida JSON tampoco sirve para
+  desempatar por título.
+
+Pendiente: confirmar con el usuario que Vivaldi sonaba a las 17:08; el resto como abajo.
+
+## El catálogo es la letra — entrega anterior (2026-11-08, tarde)
 
 251 pruebas pasan. Cuatro commits (9a1ae7c, 0379d56, 5761489, 110bb31) tras el diagnóstico de la tarde: el panel del
 usuario tenía `transcription_engine=crisper` guardado, CrisperWhisper en CPU tardaba 30–80 s por ventana de 24 s

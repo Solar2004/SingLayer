@@ -14,7 +14,13 @@ import wave
 from dataclasses import asdict
 from pathlib import Path
 
-from .browser_audio import capture_command, select_pipewire_stream, select_stream
+from .browser_audio import (
+    audible_browsers,
+    capture_command,
+    isolation_message,
+    select_pipewire_stream,
+    select_stream,
+)
 from .diagnostics import record
 from .workflow import resolve
 
@@ -179,6 +185,22 @@ async def audio_target(title=""):
         return None
 
 
+async def isolation_reason():
+    """Message for a failed audio_target: which browsers are audible right now."""
+    browser = os.environ.get("SINGLAYER_BROWSER", "")
+    inputs, objects = [], []
+    try:
+        inputs = json.loads(await command(["pactl", "-f", "json", "list", "sink-inputs"], timeout=3))
+    except (OSError, RuntimeError, TimeoutError, ValueError):
+        pass
+    if shutil.which("pw-dump"):
+        try:
+            objects = json.loads(await command(["pw-dump"], timeout=3))
+        except (OSError, RuntimeError, TimeoutError, ValueError):
+            pass
+    return isolation_message(audible_browsers(inputs, objects), browser)
+
+
 async def browser_sample(target):
     process = await asyncio.create_subprocess_exec(
         *capture_command(target),
@@ -223,7 +245,7 @@ async def recognize(data=None):
             }
     target = await audio_target((data or {}).get("title", ""))
     if not target:
-        return {"missing": True, "error": "No se puede aislar el audio del navegador"}
+        return {"missing": True, "error": await isolation_reason()}
     audio = await browser_sample(target)
     if songrec:
         with tempfile.TemporaryDirectory(prefix="singlayer-recognition-") as directory:

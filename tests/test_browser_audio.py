@@ -70,3 +70,21 @@ def test_explicit_browser_disambiguates_but_never_mix_two_brave_streams():
     assert select_pipewire_stream([native_node(1), native_node(2)], browser="Brave") is None
     sinks = [{"index": 1, "monitor_source_name": "speaker.monitor"}]
     assert select_stream([stream(1, "Brave"), stream(2, "Vivaldi")], sinks, browser="Brave")["index"] == 1
+
+
+def test_isolation_failure_names_the_audible_browsers():
+    from singlayer.browser_audio import audible_browsers, isolation_message
+
+    inputs = [stream(1, "Brave"), stream(2, "Vivaldi"), stream(3, "Music player"), stream(4, "Firefox", corked=True)]
+    names = audible_browsers(inputs, [native_node(9, "Chromium"), native_node(10, "Brave", state="idle"),
+                                      native_node(11, "brave")])
+    assert names == ["Brave", "Chromium", "Vivaldi"]
+    assert audible_browsers({"bad": 1}, [None]) == []
+    message = isolation_message(names)
+    assert "3 navegadores" in message and "Vivaldi" in message and "elige el navegador" in message
+    assert "ningún navegador" in isolation_message([])
+    assert "Vivaldi" in isolation_message(["Vivaldi"], browser="Brave")
+    assert "no suena" in isolation_message([], browser="Brave")
+    # A chosen browser that is audible failed for another reason: no advice to choose again.
+    assert isolation_message(["Brave", "Vivaldi"], browser="Brave") == "No se puede aislar el audio del navegador"
+    assert isolation_message(["Brave"]) == "No se puede aislar el audio del navegador"
